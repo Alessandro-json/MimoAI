@@ -1,131 +1,204 @@
 package com.example.mimoai.ui
 
-
-import android.net.Uri
-
+import android.Manifest
+import android.content.pm.PackageManager
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-
+import androidx.camera.view.PreviewView
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
-
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
-
+import androidx.compose.ui.viewinterop.AndroidView
+import androidx.core.content.ContextCompat
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import com.example.mimoai.camera.CameraXController
 import com.example.mimoai.util.VideoFileManager
+import java.io.File
+import java.util.Locale
 
-
+/** Checkpoint 2: preview frontale integrata e registrazione MP4 in-app. */
 @Composable
 fun VideoScreen() {
-
-    // Ci serve per accedere a funzionalità Android
-    // come cacheDir, packageName, ecc.
     val context = LocalContext.current
-
-
-    // Uri che abbiamo preparato
-    // per il prossimo video.
-    var pendingVideoUri by remember {
-        mutableStateOf<Uri?>(null)
+    val lifecycleOwner = LocalLifecycleOwner.current
+    val previewView = remember(context) {
+        PreviewView(context).apply {
+            scaleType = PreviewView.ScaleType.FILL_CENTER
+            implementationMode = PreviewView.ImplementationMode.COMPATIBLE
+        }
     }
 
+    var permissionGranted by remember {
+        mutableStateOf(
+            ContextCompat.checkSelfPermission(
+                context, Manifest.permission.CAMERA
+            ) == PackageManager.PERMISSION_GRANTED
+        )
+    }
+    var cameraReady by remember { mutableStateOf(false) }
+    var controller by remember { mutableStateOf<CameraXController?>(null) }
+    var recording by remember { mutableStateOf(false) }
+    var busy by remember { mutableStateOf(false) }
+    var savedFile by remember { mutableStateOf<File?>(null) }
+    var status by remember { mutableStateOf("Inizializzazione fotocamera...") }
 
-    // Uri dell'ultimo video
-    // registrato correttamente.
-    var capturedVideoUri by remember {
-        mutableStateOf<Uri?>(null)
+    val requestPermission = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        permissionGranted = granted
+        if (!granted) status = "Autorizza l'uso della fotocamera per registrare"
     }
 
+    LaunchedEffect(Unit) {
+        if (!permissionGranted) requestPermission.launch(Manifest.permission.CAMERA)
+    }
 
-    val videoLauncher =
-        rememberLauncherForActivityResult(
-            contract = ActivityResultContracts.CaptureVideo()
-        ) { success ->
-
-            if (success) {
-
-                capturedVideoUri =
-                    pendingVideoUri
+    DisposableEffect(permissionGranted, lifecycleOwner, previewView) {
+        val camera = if (permissionGranted) {
+            cameraReady = false
+            status = "Apertura fotocamera frontale..."
+            CameraXController(context, lifecycleOwner, previewView).also { instance ->
+                controller = instance
+                instance.startCamera(
+                    onReady = {
+                        cameraReady = true
+                        status = "Fotocamera frontale pronta"
+                    },
+                    onError = { message ->
+                        cameraReady = false
+                        status = message
+                    }
+                )
             }
+        } else {
+            cameraReady = false
+            null
         }
 
+        onDispose {
+            camera?.close()
+            if (controller === camera) controller = null
+        }
+    }
 
     Column(
-        modifier = Modifier.fillMaxSize(),
-
-        horizontalAlignment =
-            Alignment.CenterHorizontally,
-
-        verticalArrangement =
-            Arrangement.Center
+        modifier = Modifier.fillMaxSize().padding(16.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
+        Text(text = "MimoAI", style = MaterialTheme.typography.headlineMedium)
+        Text(text = "Camera frontale", style = MaterialTheme.typography.bodyMedium)
 
-        Text(
-            text = "MimoAI"
-        )
-
-
-        Spacer(
-            modifier = Modifier.height(24.dp)
-        )
-
-
-        Button(
-            onClick = {
-
-                // 1. Creiamo un posto
-                // dove salvare il video.
-                val uri =
-                    VideoFileManager.createVideoUri(
-                        context
-                    )
-
-
-                // 2. Lo ricordiamo
-                pendingVideoUri = uri
-
-
-                // 3. Apriamo la fotocamera
-                // dicendole:
-                //
-                // "salva il video qui"
-                videoLauncher.launch(uri)
-            }
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .weight(1f)
+                .clip(RoundedCornerShape(18.dp))
+                .background(Color.Black),
+            contentAlignment = Alignment.Center
         ) {
+            if (permissionGranted) {
+                AndroidView(
+                    factory = { previewView },
+                    modifier = Modifier.fillMaxSize()
+                )
+            } else {
+                Text("Permesso fotocamera richiesto", color = Color.White)
+            }
 
-            Text(
-                text = "Registra video"
-            )
+            if (recording) {
+                Text(
+                    text = "● REC",
+                    color = Color.Red,
+                    modifier = Modifier.align(Alignment.TopEnd).padding(16.dp)
+                )
+            }
         }
 
+        Text(text = status, style = MaterialTheme.typography.bodySmall)
 
-        Spacer(
-            modifier = Modifier.height(24.dp)
-        )
+        if (!permissionGranted) {
+            Button(onClick = {
+                requestPermission.launch(Manifest.permission.CAMERA)
+            }) { Text("Concedi permesso") }
+        } else {
+            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                Button(
+                    enabled = cameraReady && !recording && !busy,
+                    onClick = {
+                        val camera = controller ?: return@Button
+                        try {
+                            val newFile = VideoFileManager.createVideoFile(context)
+                            savedFile = null
+                            busy = true
+                            status = "Avvio registrazione..."
+                            camera.startRecording(
+                                file = newFile,
+                                onStarted = {
+                                    recording = true
+                                    busy = false
+                                    status = "Registrazione in corso"
+                                },
+                                onSaved = { file ->
+                                    recording = false
+                                    busy = false
+                                    savedFile = file
+                                    status = "Video registrato correttamente"
+                                },
+                                onError = { message ->
+                                    recording = false
+                                    busy = false
+                                    status = message
+                                }
+                            )
+                        } catch (e: Exception) {
+                            recording = false
+                            busy = false
+                            status = "Errore: ${e.message ?: "salvataggio video"}"
+                        }
+                    }
+                ) { Text("Registra") }
 
+                Button(
+                    enabled = recording && !busy,
+                    onClick = {
+                        busy = true
+                        status = "Salvataggio MP4..."
+                        controller?.stopRecording()
+                    }
+                ) { Text("Termina") }
+            }
+        }
 
-        if (capturedVideoUri != null) {
-
+        savedFile?.let { file ->
+            Spacer(modifier = Modifier.height(4.dp))
             Text(
-                text = "Video registrato ✅"
-            )
-
-            Text(
-                text = capturedVideoUri.toString()
+                text = "Salvato: ${file.name} (${String.format(Locale.US, "%.1f", file.length() / 1024.0 / 1024.0)} MB)",
+                style = MaterialTheme.typography.bodySmall
             )
         }
     }

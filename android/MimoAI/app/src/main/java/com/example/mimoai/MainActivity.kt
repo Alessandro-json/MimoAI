@@ -8,8 +8,8 @@ import com.example.mimoai.ui.VideoScreen
 import com.example.mimoai.ui.theme.MimoAITheme
 
 /**
- * Prima versione MimoAI: registrazione di un video tramite
- * l'app Fotocamera di Android, senza monitoraggio o analisi.
+ * Checkpoint 2 MimoAI: CameraX frontale integrata, con sola registrazione MP4.
+ * Nessuna feature di Content, Device, Network o benchmark.
  */
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {

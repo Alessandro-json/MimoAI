@@ -1,33 +1,18 @@
 package com.example.mimoai.util
 
 import android.content.Context
-import android.net.Uri
-import androidx.core.content.FileProvider
+import android.os.Environment
 import java.io.File
 
-/** Salva i video nella cache privata dell'app e restituisce un content:// URI. */
+/** Crea un file MP4 nell'area persistente privata dell'app (nessun permesso storage). */
 object VideoFileManager {
-
     fun createVideoFile(context: Context): File {
-        val videoDirectory = File(context.cacheDir, "videos")
-        check(videoDirectory.exists() || videoDirectory.mkdirs()) {
+        val base = context.getExternalFilesDir(Environment.DIRECTORY_MOVIES)
+            ?: context.filesDir
+        val directory = File(base, "MimoAI")
+        check(directory.exists() || directory.mkdirs()) {
             "Impossibile creare la cartella dei video"
         }
-
-        return File(
-            videoDirectory,
-            "video_${System.currentTimeMillis()}.mp4"
-        ).apply {
-            check(createNewFile()) { "Impossibile creare il file video" }
-        }
-    }
-
-    fun createVideoUri(context: Context): Uri {
-        val file = createVideoFile(context)
-        return FileProvider.getUriForFile(
-            context,
-            "${context.packageName}.fileprovider",
-            file
-        )
+        return File.createTempFile("mimoai_", ".mp4", directory)
     }
 }

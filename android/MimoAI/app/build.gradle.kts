@@ -37,6 +37,13 @@ android {
 }
 
 dependencies {
+    // CameraX: preview e registrazione MP4 dalla camera frontale.
+    implementation("androidx.camera:camera-camera2:1.6.2")
+    implementation("androidx.camera:camera-lifecycle:1.6.2")
+    implementation("androidx.camera:camera-video:1.6.2")
+    implementation("androidx.camera:camera-view:1.6.2")
+    implementation("androidx.lifecycle:lifecycle-runtime-compose:2.11.0")
+
     implementation(platform(libs.androidx.compose.bom))
     implementation(libs.androidx.activity.compose)
     implementation(libs.androidx.compose.material3)
