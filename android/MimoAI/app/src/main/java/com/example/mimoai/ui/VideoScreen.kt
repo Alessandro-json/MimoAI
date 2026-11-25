@@ -14,9 +14,12 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -25,6 +28,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -36,15 +40,30 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.example.mimoai.camera.CameraXController
+import com.example.mimoai.network.EdgeApiClient
 import com.example.mimoai.util.VideoFileManager
 import java.io.File
 import java.util.Locale
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.launch
 
-/** Checkpoint 2: preview frontale integrata e registrazione MP4 in-app. */
+/** Checkpoint 3: CameraX frontale + upload MP4 al backend Edge. */
 @Composable
 fun VideoScreen() {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
+    val scope = rememberCoroutineScope()
+    val preferences = remember(context) {
+        context.getSharedPreferences("mimoai_edge", android.content.Context.MODE_PRIVATE)
+    }
+    var edgeUrl by remember {
+        mutableStateOf(preferences.getString("base_url", "") ?: "")
+    }
+    var targetAction by remember {
+        mutableStateOf(preferences.getString("target", "playing guitar") ?: "playing guitar")
+    }
+    var edgeBusy by remember { mutableStateOf(false) }
+    var edgeResult by remember { mutableStateOf("") }
     val previewView = remember(context) {
         PreviewView(context).apply {
             scaleType = PreviewView.ScaleType.FILL_CENTER
@@ -106,7 +125,10 @@ fun VideoScreen() {
     }
 
     Column(
-        modifier = Modifier.fillMaxSize().padding(16.dp),
+        modifier = Modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState())
+            .padding(16.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
@@ -116,7 +138,7 @@ fun VideoScreen() {
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .weight(1f)
+                .height(290.dp)
                 .clip(RoundedCornerShape(18.dp))
                 .background(Color.Black),
             contentAlignment = Alignment.Center
@@ -148,12 +170,13 @@ fun VideoScreen() {
         } else {
             Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 Button(
-                    enabled = cameraReady && !recording && !busy,
+                    enabled = cameraReady && !recording && !busy && !edgeBusy,
                     onClick = {
                         val camera = controller ?: return@Button
                         try {
                             val newFile = VideoFileManager.createVideoFile(context)
                             savedFile = null
+                            edgeResult = ""
                             busy = true
                             status = "Avvio registrazione..."
                             camera.startRecording(
@@ -200,6 +223,80 @@ fun VideoScreen() {
                 text = "Salvato: ${file.name} (${String.format(Locale.US, "%.1f", file.length() / 1024.0 / 1024.0)} MB)",
                 style = MaterialTheme.typography.bodySmall
             )
+        }
+
+        Text(text = "Connessione Edge", style = MaterialTheme.typography.titleMedium)
+        OutlinedTextField(
+            value = edgeUrl,
+            onValueChange = { value ->
+                edgeUrl = value
+                preferences.edit().putString("base_url", value).apply()
+            },
+            modifier = Modifier.fillMaxWidth(),
+            enabled = !edgeBusy,
+            label = { Text("URL base Edge (HTTPS)") },
+            placeholder = { Text("https://nome-tunnel.ngrok-free.app") },
+            singleLine = true
+        )
+        OutlinedTextField(
+            value = targetAction,
+            onValueChange = { value ->
+                targetAction = value
+                preferences.edit().putString("target", value).apply()
+            },
+            modifier = Modifier.fillMaxWidth(),
+            enabled = !edgeBusy,
+            label = { Text("Azione target") },
+            singleLine = true
+        )
+        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            Button(
+                enabled = !edgeBusy && !recording && edgeUrl.isNotBlank(),
+                onClick = {
+                    edgeBusy = true
+                    edgeResult = "Verifica connessione..."
+                    scope.launch {
+                        try {
+                            edgeResult = "Edge raggiungibile: ${EdgeApiClient.checkHealth(edgeUrl)}"
+                        } catch (e: CancellationException) {
+                            throw e
+                        } catch (e: Exception) {
+                            edgeResult = "Errore connessione: ${e.message ?: "server non raggiungibile"}"
+                        } finally {
+                            edgeBusy = false
+                        }
+                    }
+                }
+            ) { Text("Test Edge") }
+
+            Button(
+                enabled = !edgeBusy && !recording && !busy &&
+                    savedFile != null && edgeUrl.isNotBlank() && targetAction.isNotBlank(),
+                onClick = {
+                    val videoFile = savedFile ?: return@Button
+                    edgeBusy = true
+                    edgeResult = "Invio MP4 all'Edge..."
+                    scope.launch {
+                        try {
+                            val result = EdgeApiClient.uploadVideo(
+                                baseUrl = edgeUrl,
+                                videoFile = videoFile,
+                                target = targetAction
+                            )
+                            edgeResult = "Risposta Edge: ${result.take(2500)}"
+                        } catch (e: CancellationException) {
+                            throw e
+                        } catch (e: Exception) {
+                            edgeResult = "Errore invio: ${e.message ?: "richiesta fallita"}"
+                        } finally {
+                            edgeBusy = false
+                        }
+                    }
+                }
+            ) { Text("Invia all'Edge") }
+        }
+        if (edgeResult.isNotBlank()) {
+            Text(text = edgeResult, style = MaterialTheme.typography.bodySmall)
         }
     }
 }
