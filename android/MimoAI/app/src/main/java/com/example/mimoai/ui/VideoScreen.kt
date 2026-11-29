@@ -40,6 +40,7 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.example.mimoai.camera.CameraXController
+import com.example.mimoai.content.ContentReport
 import com.example.mimoai.network.EdgeApiClient
 import com.example.mimoai.util.VideoFileManager
 import java.io.File
@@ -47,7 +48,7 @@ import java.util.Locale
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 
-/** Checkpoint 3: CameraX frontale + upload MP4 al backend Edge. */
+/** Checkpoint 4: CameraX + Edge MP4 + Content Block originale. */
 @Composable
 fun VideoScreen() {
     val context = LocalContext.current
@@ -57,7 +58,7 @@ fun VideoScreen() {
         context.getSharedPreferences("mimoai_edge", android.content.Context.MODE_PRIVATE)
     }
     var edgeUrl by remember {
-        mutableStateOf(preferences.getString("base_url", "") ?: "")
+        mutableStateOf(preferences.getString("base_url", "https://flap-underpay-factual.ngrok-free.dev") ?: "https://flap-underpay-factual.ngrok-free.dev")
     }
     var targetAction by remember {
         mutableStateOf(preferences.getString("target", "playing guitar") ?: "playing guitar")
@@ -83,6 +84,7 @@ fun VideoScreen() {
     var recording by remember { mutableStateOf(false) }
     var busy by remember { mutableStateOf(false) }
     var savedFile by remember { mutableStateOf<File?>(null) }
+    var contentReport by remember { mutableStateOf<ContentReport?>(null) }
     var status by remember { mutableStateOf("Inizializzazione fotocamera...") }
 
     val requestPermission = rememberLauncherForActivityResult(
@@ -176,6 +178,7 @@ fun VideoScreen() {
                         try {
                             val newFile = VideoFileManager.createVideoFile(context)
                             savedFile = null
+                            contentReport = null
                             edgeResult = ""
                             busy = true
                             status = "Avvio registrazione..."
@@ -196,6 +199,9 @@ fun VideoScreen() {
                                     recording = false
                                     busy = false
                                     status = message
+                                },
+                                onContentReport = { report ->
+                                    contentReport = report
                                 }
                             )
                         } catch (e: Exception) {
@@ -223,6 +229,18 @@ fun VideoScreen() {
                 text = "Salvato: ${file.name} (${String.format(Locale.US, "%.1f", file.length() / 1024.0 / 1024.0)} MB)",
                 style = MaterialTheme.typography.bodySmall
             )
+        }
+
+        contentReport?.let { report ->
+            Text(text = "Content Block", style = MaterialTheme.typography.titleMedium)
+            Text(
+                text = "Frame analizzati: ${report.frameCount} | " +
+                    "Tempo medio: ${String.format(Locale.US, "%.2f", report.meanTotalMs)} ms | " +
+                    "P95: ${String.format(Locale.US, "%.2f", report.p95TotalMs)} ms",
+                style = MaterialTheme.typography.bodySmall
+            )
+            Text(text = "CSV: ${report.csv.absolutePath}", style = MaterialTheme.typography.bodySmall)
+            Text(text = "Summary: ${report.summary.absolutePath}", style = MaterialTheme.typography.bodySmall)
         }
 
         Text(text = "Connessione Edge", style = MaterialTheme.typography.titleMedium)
