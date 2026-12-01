@@ -8,8 +8,8 @@ import com.example.mimoai.ui.VideoScreen
 import com.example.mimoai.ui.theme.MimoAITheme
 
 /**
- * Checkpoint 2 MimoAI: CameraX frontale integrata, con sola registrazione MP4.
- * Nessuna feature di Content, Device, Network o benchmark.
+ * Checkpoint 5 MimoAI: flusso di gioco CameraX + Edge + Content Block.
+ * Device/Network monitoring e benchmark non sono ancora presenti.
  */
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {

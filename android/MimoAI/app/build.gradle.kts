@@ -13,8 +13,8 @@ android {
         applicationId = "com.example.mimoai"
         minSdk = 24
         targetSdk = 37
-        versionCode = 4
-        versionName = "0.4.0"
+        versionCode = 5
+        versionName = "0.5.0"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
@@ -44,7 +44,7 @@ dependencies {
     implementation("androidx.camera:camera-view:1.6.2")
     implementation("androidx.lifecycle:lifecycle-runtime-compose:2.11.0")
 
-    // Checkpoint 4: ripristino degli stessi algoritmi Content Block già usati in MimoAI.
+    // Content Block originale: invariato dal checkpoint 4.
     implementation("org.opencv:opencv:4.12.0")
 
     // Checkpoint 3: client HTTP Edge (multipart MP4 + target).

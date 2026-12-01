@@ -9,13 +9,14 @@ import okhttp3.Request
 import okhttp3.RequestBody.Companion.asRequestBody
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import java.io.File
+import org.json.JSONObject
 import java.io.IOException
 import java.util.concurrent.TimeUnit
 
 /**
  * Client per il vecchio backend Edge/ngrok di MimoAI.
  * Contratto: GET /health, POST /predict multipart con "video" (MP4) e "target".
- * Nessun Content Block, Device/Network Monitor, JPEG benchmark o Cloud Run.
+ * Il client non dipende da Device/Network Monitor, benchmark o Cloud Run.
  * Gli URL sono forniti dall'utente nella UI: non si incorpora un tunnel ngrok scaduto.
  */
 object EdgeApiClient {
@@ -59,6 +60,33 @@ object EdgeApiClient {
                 throw IOException("GET /health: HTTP ${response.code}: ${result.take(400)}")
             }
             result.ifBlank { "Server raggiungibile (HTTP ${response.code})" }
+        }
+    }
+
+    /**
+     * Richiede all'Edge una classe Kinetics casuale per la prossima manche.
+     * Risposta attesa: {"target": "playing guitar"}.
+     */
+    suspend fun getRandomTarget(baseUrl: String): String = withContext(Dispatchers.IO) {
+        val url = normalizedUrl(baseUrl)
+        val request = Request.Builder()
+            .url("$url/random-target")
+            .header("ngrok-skip-browser-warning", "true")
+            .get()
+            .build()
+
+        httpClient.newCall(request).execute().use { response ->
+            val result = response.body?.string().orEmpty()
+            if (!response.isSuccessful) {
+                throw IOException("GET /random-target: HTTP ${response.code}: ${result.take(400)}")
+            }
+            val target = try {
+                JSONObject(result).getString("target").trim()
+            } catch (e: Exception) {
+                throw IOException("Risposta /random-target non valida: ${result.take(250)}", e)
+            }
+            if (target.isBlank()) throw IOException("L'Edge ha restituito un target vuoto")
+            target
         }
     }
 
