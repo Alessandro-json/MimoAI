@@ -13,8 +13,8 @@ android {
         applicationId = "com.example.mimoai"
         minSdk = 24
         targetSdk = 37
-        versionCode = 5
-        versionName = "0.5.0"
+        versionCode = 1
+        versionName = "1.0"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
@@ -37,20 +37,14 @@ android {
 }
 
 dependencies {
-    // CameraX: preview e registrazione MP4 dalla camera frontale.
+    implementation("org.opencv:opencv:4.12.0")
     implementation("androidx.camera:camera-camera2:1.6.2")
     implementation("androidx.camera:camera-lifecycle:1.6.2")
     implementation("androidx.camera:camera-video:1.6.2")
     implementation("androidx.camera:camera-view:1.6.2")
+
     implementation("androidx.lifecycle:lifecycle-runtime-compose:2.11.0")
-
-    // Content Block originale: invariato dal checkpoint 4.
-    implementation("org.opencv:opencv:4.12.0")
-
-    // Checkpoint 3: client HTTP Edge (multipart MP4 + target).
-    implementation("com.squareup.okhttp3:okhttp:4.12.0")
-    implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.10.2")
-
+    implementation("com.squareup.okhttp3:okhttp:5.5.1")
     implementation(platform(libs.androidx.compose.bom))
     implementation(libs.androidx.activity.compose)
     implementation(libs.androidx.compose.material3)

@@ -1,18 +1,52 @@
 package com.example.mimoai.util
 
+
 import android.content.Context
-import android.os.Environment
+
 import java.io.File
 
-/** Crea un file MP4 nell'area persistente privata dell'app (nessun permesso storage). */
+
 object VideoFileManager {
-    fun createVideoFile(context: Context): File {
-        val base = context.getExternalFilesDir(Environment.DIRECTORY_MOVIES)
-            ?: context.filesDir
-        val directory = File(base, "MimoAI")
-        check(directory.exists() || directory.mkdirs()) {
-            "Impossibile creare la cartella dei video"
+
+
+    fun createVideoFile(
+        context: Context
+    ): File {
+
+
+        // Cartella privata:
+        //
+        // cache/videos/
+        //
+        // Essendo privata di MimoAI
+        // non servono permessi storage.
+
+        val videoDirectory =
+            File(
+                context.cacheDir,
+                "videos"
+            )
+
+
+        // Se la cartella non esiste,
+        // la creiamo.
+
+        if (!videoDirectory.exists()) {
+
+            videoDirectory.mkdirs()
         }
-        return File.createTempFile("mimoai_", ".mp4", directory)
+
+
+        // Creiamo un nome univoco
+        // usando il timestamp corrente.
+
+        val videoFile =
+            File(
+                videoDirectory,
+                "video_${System.currentTimeMillis()}.mp4"
+            )
+
+
+        return videoFile
     }
 }

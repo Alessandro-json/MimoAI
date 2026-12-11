@@ -13,10 +13,3 @@
 .externalNativeBuild
 .cxx
 local.properties
-
-# Generated/build/IDE files
-**/build/
-.kotlin/
-.idea/
-*.apk
-*.aab

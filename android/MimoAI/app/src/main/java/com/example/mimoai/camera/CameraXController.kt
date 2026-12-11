@@ -1,11 +1,15 @@
 package com.example.mimoai.camera
 
+
 import android.content.Context
 import android.util.Log
+
 import androidx.camera.core.CameraSelector
-import androidx.camera.core.ImageAnalysis
 import androidx.camera.core.Preview
+
 import androidx.camera.lifecycle.ProcessCameraProvider
+
+import androidx.camera.video.FallbackStrategy
 import androidx.camera.video.FileOutputOptions
 import androidx.camera.video.Quality
 import androidx.camera.video.QualitySelector
@@ -13,193 +17,576 @@ import androidx.camera.video.Recorder
 import androidx.camera.video.Recording
 import androidx.camera.video.VideoCapture
 import androidx.camera.video.VideoRecordEvent
-import androidx.camera.view.PreviewView
-import androidx.core.content.ContextCompat
-import androidx.lifecycle.LifecycleOwner
+
+import androidx.camera.core.ImageAnalysis
+import java.util.concurrent.Executors
+import org.opencv.android.OpenCVLoader
+
 import com.example.mimoai.content.ContentAnalyzer
 import com.example.mimoai.content.ContentReport
-import org.opencv.android.OpenCVLoader
+
+import androidx.camera.view.PreviewView
+
+import androidx.core.content.ContextCompat
+
+import androidx.lifecycle.LifecycleOwner
+
 import java.io.File
-import java.util.concurrent.Executors
 
-/**
- * Checkpoint 4: CameraX frontale + registrazione MP4 + Content Block originale.
- * Nessun Device/Network Monitor, benchmark, FrameSelectionPolicy o Cloud JPEG.
- * L'analisi dei frame avviene a circa 5 FPS mentre si registra.
- */
+
 class CameraXController(
+
     private val context: Context,
+
     private val lifecycleOwner: LifecycleOwner,
+
     private val previewView: PreviewView
+
 ) {
-    private var provider: ProcessCameraProvider? = null
-    private var preview: Preview? = null
-    private var videoCapture: VideoCapture<Recorder>? = null
+
+
+    /*
+     * Questo sarà il componente CameraX
+     * responsabile della registrazione video.
+     */
+    private var videoCapture:
+            VideoCapture<Recorder>? = null
+
+
+    /*
+     * Riferimento alla registrazione
+     * attualmente attiva.
+     *
+     * null = non stiamo registrando.
+     */
+    private var activeRecording:
+            Recording? = null
+
+    // Thread dedicato all'analisi dei frame
+    private val analysisExecutor =
+        Executors.newSingleThreadExecutor()
+
+    // Il nostro Content Block
+    private val contentAnalyzer =
+        ContentAnalyzer(context)
+
     private var imageAnalysis: ImageAnalysis? = null
-    private var activeRecording: Recording? = null
-    private val analysisExecutor = Executors.newSingleThreadExecutor()
-    private val contentAnalyzer = ContentAnalyzer(context)
-    private var closed = false
 
-    fun startCamera(onReady: () -> Unit, onError: (String) -> Unit) {
-        val providerFuture = ProcessCameraProvider.getInstance(context)
-        providerFuture.addListener({
-            if (closed) return@addListener
-            try {
-                check(OpenCVLoader.initLocal()) {
-                    "OpenCV non disponibile sul dispositivo"
-                }
-                val cameraProvider = providerFuture.get()
-                if (!cameraProvider.hasCamera(CameraSelector.DEFAULT_FRONT_CAMERA)) {
-                    onError("Fotocamera frontale non disponibile")
-                    return@addListener
-                }
+    fun startCamera(
 
-                val newPreview = Preview.Builder().build().apply {
-                    surfaceProvider = previewView.surfaceProvider
-                }
-                val newAnalysis = ImageAnalysis.Builder()
-                    .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
-                    .setOutputImageFormat(ImageAnalysis.OUTPUT_IMAGE_FORMAT_YUV_420_888)
-                    .build()
-                newAnalysis.setAnalyzer(analysisExecutor, contentAnalyzer)
+        onReady: () -> Unit,
 
-                // L'unico cambiamento CameraX rispetto al checkpoint precedente:
-                // il binding include ImageAnalysis oltre a Preview e VideoCapture.
-                // Proviamo HD e, se il telefono non supporta i 3 use case, SD.
-                var selected: VideoCapture<Recorder>? = null
-                var lastError: Exception? = null
-                for (quality in listOf(Quality.HD, Quality.SD)) {
-                    val capture = VideoCapture.withOutput(
-                        Recorder.Builder()
-                            .setQualitySelector(QualitySelector.from(quality))
-                            .build()
-                    )
-                    try {
-                        cameraProvider.unbindAll()
-                        cameraProvider.bindToLifecycle(
-                            lifecycleOwner,
-                            CameraSelector.DEFAULT_FRONT_CAMERA,
-                            newPreview,
-                            capture,
-                            newAnalysis
-                        )
-                        selected = capture
-                        break
-                    } catch (e: Exception) {
-                        lastError = e
-                        Log.w("MimoAI.CameraX", "Video+Analysis non supportati a $quality", e)
+        onError: (String) -> Unit
+
+    ) {
+
+
+        /*
+         * ProcessCameraProvider è l'oggetto
+         * che ci permette di ottenere e
+         * configurare le fotocamere.
+         */
+
+        val cameraProviderFuture =
+            ProcessCameraProvider.getInstance(
+                context
+            )
+
+
+        cameraProviderFuture.addListener(
+
+            {
+
+                try {
+                    check(OpenCVLoader.initLocal()) {
+                        "Errore durante l'inizializzazione di OpenCV"
                     }
-                }
 
-                if (selected == null) {
-                    newAnalysis.clearAnalyzer()
-                    throw IllegalStateException(
-                        "Preview + VideoCapture + ImageAnalysis non supportati",
-                        lastError
+                    val cameraProvider =
+                        cameraProviderFuture.get()
+
+
+                    /*
+                     * PREVIEW
+                     *
+                     * Questo è il flusso video
+                     * che vediamo sullo schermo.
+                     */
+
+                    val preview =
+                        Preview.Builder()
+                            .build()
+
+
+                    preview.surfaceProvider =
+                        previewView.surfaceProvider
+
+
+
+                    /*
+                     * QUALITÀ VIDEO
+                     *
+                     * Proviamo prima Full HD.
+                     *
+                     * Se il dispositivo non la
+                     * supporta, CameraX può
+                     * scendere ad HD o SD.
+                     */
+
+                    val qualitySelector =
+                        QualitySelector.fromOrderedList(
+
+                            listOf(
+                                Quality.FHD,
+                                Quality.HD,
+                                Quality.SD
+                            ),
+
+                            FallbackStrategy
+                                .higherQualityOrLowerThan(
+                                    Quality.FHD
+                                )
+                        )
+
+
+
+                    /*
+                     * RECORDER
+                     *
+                     * È il componente che
+                     * codifica effettivamente
+                     * il video.
+                     */
+
+                    val recorder =
+                        Recorder.Builder()
+
+                            .setQualitySelector(
+                                qualitySelector
+                            )
+
+                            .build()
+
+
+
+                    /*
+                     * VideoCapture rappresenta
+                     * il "caso d'uso" CameraX
+                     * della registrazione video.
+                     */
+
+                    val newVideoCapture =
+                        VideoCapture.withOutput(
+                            recorder
+                        )
+
+                    val newImageAnalysis = ImageAnalysis.Builder()
+                        .setBackpressureStrategy(
+                            ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST
+                        )
+                        .setOutputImageFormat(
+                            ImageAnalysis.OUTPUT_IMAGE_FORMAT_YUV_420_888
+                        )
+                        .build()
+
+                    newImageAnalysis.setAnalyzer(
+                        analysisExecutor,
+                        contentAnalyzer
+                    )
+
+
+
+                    /*
+                     * Eliminiamo eventuali
+                     * binding precedenti.
+                     */
+
+                    cameraProvider.unbindAll()
+
+
+
+                    /*
+                     * IMPORTANTISSIMO:
+                     *
+                     * scegliamo esplicitamente
+                     * la CAMERA FRONTALE.
+                     */
+
+                    val cameraSelector =
+                        CameraSelector
+                            .DEFAULT_FRONT_CAMERA
+
+
+
+                    /*
+                     * Leghiamo:
+                     *
+                     * - camera frontale
+                     * - preview
+                     * - registrazione video
+                     *
+                     * al lifecycle della schermata.
+                     */
+
+
+                    val videoCandidates = listOf(
+                        "FHD" to newVideoCapture,
+
+                        "HD" to VideoCapture.withOutput(
+                            Recorder.Builder()
+                                .setQualitySelector(
+                                    QualitySelector.from(Quality.HD)
+                                )
+                                .build()
+                        ),
+
+                        "SD" to VideoCapture.withOutput(
+                            Recorder.Builder()
+                                .setQualitySelector(
+                                    QualitySelector.from(Quality.SD)
+                                )
+                                .build()
+                        )
+                    )
+
+                    var selected: VideoCapture<Recorder>? = null
+                    var bindingException: Exception? = null
+
+                    for ((qualityName, candidate) in videoCandidates) {
+                        try {
+                            cameraProvider.unbindAll()
+
+                            cameraProvider.bindToLifecycle(
+                                lifecycleOwner,
+                                cameraSelector,
+                                preview,
+                                candidate,
+                                newImageAnalysis
+                            )
+
+                            selected = candidate
+
+                            Log.i(
+                                "MimoAI",
+                                "CameraX: $qualityName + ImageAnalysis attivi"
+                            )
+
+                            break
+
+                        } catch (e: Exception) {
+                            bindingException = e
+
+                            Log.w(
+                                "MimoAI",
+                                "Qualità $qualityName non supportata",
+                                e
+                            )
+                        }
+                    }
+
+                    videoCapture = selected
+                        ?: throw IllegalStateException(
+                            "Preview + VideoCapture + ImageAnalysis non supportati",
+                            bindingException
+                        )
+
+                    imageAnalysis = newImageAnalysis
+
+
+
+
+                    /*
+                     * Conserviamo VideoCapture
+                     * perché ci servirà quando
+                     * premiamo Registra.
+                     */
+
+                    videoCapture =
+                        newVideoCapture
+
+
+                    Log.d(
+                        "MimoAI",
+                        "CameraX front camera ready"
+                    )
+
+
+                    onReady()
+
+
+                } catch (
+                    exception: Exception
+                ) {
+
+                    Log.e(
+                        "MimoAI",
+                        "CameraX initialization failed",
+                        exception
+                    )
+
+
+                    onError(
+                        exception.message
+                            ?: "Camera initialization error"
                     )
                 }
-                provider = cameraProvider
-                preview = newPreview
-                videoCapture = selected
-                imageAnalysis = newAnalysis
-                onReady()
-            } catch (e: Exception) {
-                Log.e("MimoAI.CameraX", "Errore avvio fotocamera e analyzer", e)
-                onError("Errore fotocamera: ${e.message ?: e.javaClass.simpleName}")
-            }
-        }, ContextCompat.getMainExecutor(context))
+            },
+
+            /*
+             * L'operazione di binding della
+             * fotocamera deve avvenire sul
+             * main thread Android.
+             */
+
+            ContextCompat.getMainExecutor(
+                context
+            )
+        )
     }
+
+
 
     fun startRecording(
+
         file: File,
+
         onStarted: () -> Unit,
-        onSaved: (File) -> Unit,
+
+        onCompleted: (File) -> Unit,
+
         onError: (String) -> Unit,
+
         onContentReport: (ContentReport?) -> Unit = {}
+
     ) {
-        if (closed || activeRecording != null) {
-            onError("Fotocamera chiusa o registrazione già in corso")
+
+
+        /*
+         * Non vogliamo iniziare due
+         * registrazioni contemporaneamente.
+         */
+
+        if (activeRecording != null) {
+
+            onError(
+                "A recording is already active"
+            )
+
             return
         }
-        val capture = videoCapture
+
+
+
+        /*
+         * Verifichiamo che CameraX
+         * sia stato inizializzato.
+         */
+
+        val capture =
+            videoCapture
+
+
         if (capture == null) {
-            onError("Fotocamera non ancora pronta")
+
+            onError(
+                "Camera is not ready yet"
+            )
+
             return
         }
-        try {
-            val output = FileOutputOptions.Builder(file).build()
-            activeRecording = capture.output
-                .prepareRecording(context, output) // Audio disabilitato
-                .start(ContextCompat.getMainExecutor(context)) { event ->
-                    when (event) {
-                        is VideoRecordEvent.Start -> {
-                            if (closed) return@start
-                            // Tutti gli accessi a ContentAnalyzer avvengono sullo stesso executor.
-                            analysisExecutor.execute { contentAnalyzer.beginSession() }
-                            onStarted()
+
+
+
+        /*
+         * Diciamo a CameraX:
+         *
+         * salva il video in questo File.
+         */
+
+        val outputOptions =
+            FileOutputOptions
+                .Builder(file)
+                .build()
+
+
+
+        /*
+         * prepareRecording prepara la
+         * futura registrazione.
+         *
+         * Ancora NON sta registrando.
+         */
+
+        val pendingRecording =
+            capture.output
+                .prepareRecording(
+                    context,
+                    outputOptions
+                )
+
+
+
+        /*
+         * start() avvia davvero
+         * la registrazione.
+         */
+
+        activeRecording =
+            pendingRecording.start(
+
+                ContextCompat.getMainExecutor(
+                    context
+                )
+
+            ) { event ->
+
+
+                when (event) {
+
+
+                    /*
+                     * CameraX ci comunica che
+                     * la registrazione è partita.
+                     */
+
+                    is VideoRecordEvent.Start -> {
+
+                        Log.d(
+                            "MimoAI",
+                            "CameraX recording started"
+                        )
+
+                        analysisExecutor.execute {
+                            contentAnalyzer.beginSession()
                         }
-                        is VideoRecordEvent.Finalize -> {
-                            activeRecording = null
-                            if (closed) return@start
 
-                            // Il report è creato solo al termine della registrazione.
-                            // Viene accodato DOPO gli eventuali frame ancora in analisi.
-                            analysisExecutor.execute {
-                                val report = try {
-                                    contentAnalyzer.endSession()
-                                } catch (e: Exception) {
-                                    Log.e("MimoAI.Content", "Impossibile creare il report", e)
-                                    null
-                                }
-                                ContextCompat.getMainExecutor(context).execute {
-                                    if (!closed) onContentReport(report)
-                                }
+                        onStarted()
+                    }
+
+
+
+                    /*
+                     * Finalize arriva quando
+                     * la registrazione è terminata.
+                     */
+
+                    is VideoRecordEvent.Finalize -> {
+
+
+                        analysisExecutor.execute {
+
+                            val report = try {
+                                contentAnalyzer.endSession()
+                            } catch (e: Exception) {
+                                Log.e(
+                                    "MimoAI.Content",
+                                    "Errore nel salvataggio del report",
+                                    e
+                                )
+                                null
                             }
 
-                            if (event.hasError()) {
-                                file.delete()
-                                onError("Errore nella registrazione: ${event.error}")
-                            } else if (!file.exists() || file.length() == 0L) {
-                                file.delete()
-                                onError("Il video registrato è vuoto")
-                            } else {
-                                onSaved(file)
+                            ContextCompat.getMainExecutor(context).execute {
+                                onContentReport(report)
                             }
+                        }
+
+
+
+                        activeRecording =
+                            null
+
+
+                        if (
+                            event.hasError()
+                        ) {
+
+                            Log.e(
+                                "MimoAI",
+                                "Video recording error: ${event.error}"
+                            )
+
+
+                            /*
+                             * Se il file è corrotto/
+                             * incompleto lo eliminiamo.
+                             */
+
+                            if (file.exists()) {
+
+                                file.delete()
+                            }
+
+
+                            onError(
+                                "Video recording error: ${event.error}"
+                            )
+
+
+                        } else {
+
+
+                            Log.d(
+                                "MimoAI",
+                                "Video saved: ${file.absolutePath}"
+                            )
+
+
+                            Log.d(
+                                "MimoAI",
+                                "Video size: ${file.length()} bytes"
+                            )
+
+
+                            /*
+                             * Il file MP4 è ora
+                             * completo e possiamo
+                             * mandarlo all'edge.
+                             */
+
+                            onCompleted(
+                                file
+                            )
                         }
                     }
                 }
-        } catch (e: Exception) {
-            activeRecording = null
-            file.delete()
-            Log.e("MimoAI.CameraX", "Errore registrazione", e)
-            onError("Errore durante l'avvio: ${e.message ?: e.javaClass.simpleName}")
-        }
+            }
     }
 
+
+
     fun stopRecording() {
-        // Il file è pronto solo al VideoRecordEvent.Finalize.
+
+
+        Log.d(
+            "MimoAI",
+            "Stopping CameraX recording"
+        )
+
+
+        /*
+         * stop() non ci restituisce
+         * immediatamente il file.
+         *
+         * Dopo lo stop CameraX invierà
+         * VideoRecordEvent.Finalize.
+         */
+
         activeRecording?.stop()
     }
 
+
+
     fun close() {
-        if (closed) return
-        closed = true
         activeRecording?.close()
         activeRecording = null
+
         imageAnalysis?.clearAnalyzer()
-        // Una sola coda per concludere/discartare sessione senza race sull'estrattore.
-        analysisExecutor.execute { contentAnalyzer.discardSession() }
-        analysisExecutor.shutdown()
-        try {
-            val attached = listOfNotNull(preview, videoCapture, imageAnalysis)
-            if (attached.isNotEmpty()) provider?.unbind(*attached.toTypedArray())
-        } catch (e: Exception) {
-            Log.w("MimoAI.CameraX", "Errore rilascio CameraX", e)
+
+        analysisExecutor.execute {
+            contentAnalyzer.discardSession()
         }
-        imageAnalysis = null
-        videoCapture = null
-        preview = null
-        provider = null
+
+        analysisExecutor.shutdown()
     }
 }
