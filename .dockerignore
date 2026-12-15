@@ -1,0 +1,10 @@
+
+# Exclude everything by default
+**
+
+# Include only backend files
+!Dockerfile
+!requirements.txt
+!app.py
+!model_loader.py
+!inference.py
